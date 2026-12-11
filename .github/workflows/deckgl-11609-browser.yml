@@ -1,0 +1,59 @@
+name: deck.gl 11609 browser diagnostic
+on:
+  push:
+    branches: [experiment/deckgl-11609-browser]
+permissions:
+  contents: read
+jobs:
+  webgl:
+    if: github.repository == 'tajmaker/deck.gl' && github.ref == 'refs/heads/experiment/deckgl-11609-browser'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: evidence
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: visgl/deck.gl
+          ref: 0a9af29e438dfea027fd5a4e3e6ccce71bf8b800
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: upstream/.nvmrc
+          package-manager-cache: false
+      - name: Verify exact source and prepare Chromium and dependencies
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0a9af29e438dfea027fd5a4e3e6ccce71bf8b800
+          test "$(git rev-parse HEAD^{tree})" = 78a1133561592e6fbd721ea6936b38d9ec5662f5
+          git show -s --format='%H %T' > ../deck11609-source.txt
+          cat ../deck11609-source.txt
+          corepack enable yarn
+          yarn install --immutable
+          yarn bootstrap
+          yarn build
+          yarn exec playwright install --with-deps chromium
+      - name: Run only the PNG terrain browser diagnostic
+        working-directory: upstream
+        env:
+          RENDER_TEST_DEVICE: webgl
+        run: |
+          set -euo pipefail
+          cp ../evidence/diagnostic-11609/terrain11609-browser.spec.ts test/modules/geo-layers/
+          git diff --exit-code
+          test "$(git status --porcelain --untracked-files=all | grep 'terrain11609-browser.spec.ts')" = '?? test/modules/geo-layers/terrain11609-browser.spec.ts'
+          yarn exec vitest run --project headless test/modules/geo-layers/terrain11609-browser.spec.ts 2>&1 | tee ../terrain11609-browser.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: deck11609-browser-diagnostic
+          path: |
+            deck11609-source.txt
+            terrain11609-browser.log
+            evidence/diagnostic-11609/terrain11609-browser.spec.ts
+          if-no-files-found: warn
+          retention-days: 5
